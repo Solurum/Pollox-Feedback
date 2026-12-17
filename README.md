@@ -6,9 +6,9 @@ Search first. If you see the same problem, add a reaction or describe what you t
 
 **This tracker is public.** Posting here shows your GitHub profile. Keep player names, contact details, account IDs, invite codes, saves, screenshots and logs out of public issues and comments.
 
-Pollox uses AI to turn the in-game summary into a neutral title and description. It sees only the summary, category and possible matching public titles. The original, private notes and optional attachments stay in private storage for up to 90 days. If the team needs to review wording, your report still reaches us. A public reference does not grant access to files.
+Pollox uses AI to copyedit your in-game summary and public description. It sees those fields, the category and possible matching public titles. Check both fields for personal information before sending. Private notes, saves and diagnostics stay with the team. We keep the original report and attachments for up to 90 days. If the wording needs review, your report still reaches us.
 
-In builds with capture tools, choose a thumbnail to check or remove a screenshot or silent clip before sending. Dictation runs on your PC. Microphone audio stays on the device. Check the suggested summary and private transcript for mistakes and personal information before sending.
+In builds with capture tools, temporary PrivacyMock labels replace names during capture. Choose a thumbnail to check or remove a screenshot or silent clip. Media starts private. If you choose **Share publicly** for an attachment, anyone can view and copy it. Public links expire after about 90 days. Other people may keep copies. Dictation runs on your PC and fills the public description. Review your transcript before sending. Microphone audio stays on the device.
 
 Similar in-game reports can share one open issue. **Reports** counts submissions, including repeat reports from the same person. Each report has its own reference. If two problems were grouped incorrectly, please tell the team which reference belongs elsewhere.
 
