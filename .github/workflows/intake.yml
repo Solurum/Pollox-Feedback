@@ -1,10 +1,15 @@
 name: Player feedback
+run-name: ${{ inputs.cloudflare && 'Player feedback via Cloudflare' || github.event_name == 'schedule' && 'Player feedback via GitHub schedule' || 'Player feedback' }}
 on:
   schedule:
     # Avoid the busiest minute at the top of the hour.
     - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
     inputs:
+      cloudflare:
+        description: Triggered by the Cloudflare timer
+        type: boolean
+        default: false
       verify_project:
         description: Check project access with the existing synthetic issue
         type: boolean
