@@ -5,7 +5,7 @@ const repo = "https://api.github.com/repos/Solurum/Pollox-Feedback";
 const projectItems = "https://api.github.com/orgs/Solurum/projectsV2/2/items";
 async function request(url, token, method = "GET", data) {
   const response = await fetch(url, {
-    method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" || url === relay + "/self-test" ? 100000 : 20000),
+    method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" || url.startsWith(relay + "/self-test") ? 100000 : 20000),
     headers: { authorization: "Bearer " + token, "content-type": "application/json",
       "x-github-api-version": "2026-03-10", "user-agent": "Pollox-feedback-sync" },
     body: JSON.stringify(data)
@@ -209,7 +209,6 @@ async function route(created) {
     const results = await request(relay + "/self-test", SYNC, "POST");
     console.log("Isolated rewrite fixture passed:", !!results[4]?.description && !results[4].review,
       "Title accepted:", results[4]?.review === false);
-    console.log("Isolated bug matched a feature request:", results[5]?.duplicate === true);
   }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
   // Newly created issues may take time to appear in the filtered issues list.
@@ -230,4 +229,11 @@ async function route(created) {
   }
 }
 
-await route(await publish());
+if (process.env.VERIFY_MATCH === "true") {
+  const result = await request(relay + "/self-test/match", SYNC, "POST");
+  console.log("Isolated bug matched a feature request:", result.duplicate === true, "Review held:", result.review === true);
+  if (!result.duplicate) {
+    const stages = result.stages?.filter(s => /^[a-z-]{1,30}$/.test(s)).slice(0, 6);
+    throw Error("Match check failed at " + (stages?.join(", ") || "review"));
+  }
+} else await route(await publish());
