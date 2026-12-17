@@ -36,7 +36,8 @@ function eligible(issue, kind) {
 }
 
 async function publish() {
-  if (!await request(relay + "/ready", SYNC)) return;
+  const created = [];
+  if (!await request(relay + "/ready", SYNC)) return created;
   // Recover both creates and edits even if the previous job died before acknowledging.
   const posted = new Map(), candidates = [];
   for await (const issue of issues("state=all&creator=github-actions%5Bbot%5D")) {
@@ -50,11 +51,16 @@ async function publish() {
   const batch = await request(relay + "/pending", SYNC, "POST", candidates);
   // A second report in the same batch can refer to the first before it has an issue number.
   batch.sort((a, b) => Number(!!a.match) - Number(!!b.match));
-  for (const { id, summary, kind, review, match } of batch) {
+  for (const { id, summary, kind, review, match, description } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
         typeof review !== "boolean" || !/^[A-Za-z -]{5,95}$/.test(summary) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
+    const safe = typeof description === "string" && /^[A-Za-z -]{5,180}\.([ ][A-Za-z -]{5,180}\.)?$/.test(description);
+    const detail = safe && !review ? description : review
+      ? "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
+        " before sharing more details. The original report is private."
+      : summary + ".";
     let issue = posted.get(id);
     const target = posted.get(match);
     if (!issue && !review && eligible(target, kind)) {
@@ -64,22 +70,26 @@ async function publish() {
       const ids = references(current.body);
       if (current.user.login === "github-actions[bot]" && eligible(current, kind) &&
           current.title === target.title && ids.includes(match)) {
-        const content = current.body.replace(/^\*\*Reports: \d+\*\*\s*/, "");
-        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + summary;
+        const content = current.body.replace(/^\*\*Reports: \d+\*\*\s*/m, "");
+        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + detail;
         issue = ids.includes(id) ? current : await request(url, GH_TOKEN, "PATCH", { body });
       }
     }
-    if (!issue) issue = await request(repo + "/issues", GH_TOKEN, "POST", {
-      title: summary, body: "**Reports: 1**\n\n" + reference,
-      labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
-        ...(review ? ["needs review"] : [])]
-    });
+    if (!issue) {
+      issue = await request(repo + "/issues", GH_TOKEN, "POST", {
+        title: summary, body: "**Reports: 1**\n\n" + detail + "\n\n" + reference,
+        labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
+          ...(review ? ["needs review"] : [])]
+      });
+      created.push(issue);
+    }
     posted.set(id, issue);
     await request(relay + "/link/" + id + "/" + issue.number, SYNC, "PUT");
   }
+  return created;
 }
 
-async function route() {
+async function route(created) {
   if (process.env.VERIFY_PROJECT === "true") {
     if (!PROJECT) throw Error("Missing FEEDBACK_PROJECT_TOKEN");
     const test = await request(repo + "/issues/1", GH_TOKEN);
@@ -88,12 +98,17 @@ async function route() {
     console.log("Verified project routing with the original synthetic issue.");
   }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
-  for await (const issue of issues("state=open&labels=player-feedback")) {
-    if (issue.labels.some(label => label.name === "routed")) continue;
+  // Newly created issues may take time to appear in the filtered issues list.
+  const fresh = new Set(created.map(issue => issue.number));
+  async function* unrouted() {
+    yield* created;
+    for await (const issue of issues("state=open&labels=player-feedback"))
+      if (!fresh.has(issue.number) && !labeled(issue, "routed")) yield issue;
+  }
+  for await (const issue of unrouted()) {
     await request(projectItems, PROJECT, "POST", { type: "Issue", id: issue.id });
     await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: ["routed"] });
   }
 }
 
-await publish();
-await route();
+await route(await publish());
