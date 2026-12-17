@@ -10,6 +10,10 @@ on:
         description: Triggered by the Cloudflare timer
         type: boolean
         default: false
+      verify_match:
+        description: Test cross-category matching with synthetic text only, without publishing
+        type: boolean
+        default: false
       verify_project:
         description: Check project access with the existing synthetic issue
         type: boolean
@@ -35,4 +39,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYNC: ${{ secrets.FEEDBACK_SYNC }}
           PROJECT: ${{ secrets.FEEDBACK_PROJECT_TOKEN }}
+          VERIFY_MATCH: ${{ inputs.verify_match }}
           VERIFY_PROJECT: ${{ inputs.verify_project }}
