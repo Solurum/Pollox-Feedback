@@ -4,12 +4,14 @@ const relay = "https://pollox-feedback.staelensjan.workers.dev/v1";
 const repo = "https://api.github.com/repos/Solurum/Pollox-Feedback";
 async function request(url, token, method = "GET", data) {
   const response = await fetch(url, {
-    method, redirect: "error", signal: AbortSignal.timeout(20000),
+    method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" ? 100000 : 20000),
     headers: { authorization: "Bearer " + token, "content-type": "application/json",
       "x-github-api-version": "2026-03-10", "user-agent": "Pollox-feedback-sync" },
     body: JSON.stringify(data)
   });
   if (!response.ok) throw new Error(method + " " + new URL(url).hostname + " returned " + response.status);
+  if (response.headers.get("X-Feedback-Deferred") === "1")
+    console.warn("::warning::Daily AI limit reached. Feedback is queued for the next UTC day.");
   return response.json();
 }
 
