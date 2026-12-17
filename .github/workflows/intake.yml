@@ -1,7 +1,7 @@
 name: Player feedback
 on:
   schedule:
-    - cron: '3-59/5 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
