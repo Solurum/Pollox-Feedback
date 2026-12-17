@@ -35,6 +35,34 @@ function eligible(issue, kind) {
     !labeled(issue, "duplicate") && issue.body?.length < 60000 && /^[A-Za-z -]{5,95}$/.test(issue.title);
 }
 
+// Corrections never create issues, change counts or move a report to another issue.
+// Only replace the exact generated passage belonging to this reference. A human edit,
+// ambiguous match or changed trigger on a shared issue requires manual review.
+async function correct(id, kind, update, summary, detail, reference, review) {
+  if (!Number.isSafeInteger(update.number) || update.number < 1) throw Error("Invalid linked issue");
+  const url = repo + "/issues/" + update.number;
+  const current = await request(url, GH_TOKEN);
+  if (current.user.login !== "github-actions[bot]" || current.pull_request) throw Error("Unexpected issue author");
+  const ids = references(current.body);
+  const primary = ids[0] === id;
+  const passage = text => primary ? text + "\n\n" + reference : reference + " — " + text;
+  const before = passage(update.priorDetail || update.previous + ".");
+  const after = passage(detail);
+  const lines = current.body?.split("\n\n") ?? [];
+  const exact = text => primary ? lines[1] + "\n\n" + lines[2] === text : lines.includes(text);
+  const single = ids.length === 1;
+  const trusted = ids.filter(value => value === id).length === 1 && eligible(current, kind) &&
+    !review && update.related && (single || update.same) && (!primary || current.title === update.previous);
+  if (exact(after) && (!primary || !single || current.title === summary)) return current;
+  if (!trusted || !exact(before) || current.body.indexOf(before) !== current.body.lastIndexOf(before)) {
+    await request(url + "/labels", GH_TOKEN, "POST", { labels: ["needs review"] });
+    return current;
+  }
+  return request(url, GH_TOKEN, "PATCH", {
+    body: current.body.replace(before, after), ...(single ? { title: summary } : {})
+  });
+}
+
 async function publish() {
   const created = [];
   if (!await request(relay + "/ready", SYNC)) return created;
@@ -51,7 +79,7 @@ async function publish() {
   const batch = await request(relay + "/pending", SYNC, "POST", candidates);
   // A second report in the same batch can refer to the first before it has an issue number.
   batch.sort((a, b) => Number(!!a.match) - Number(!!b.match));
-  for (const { id, summary, kind, review, match, description } of batch) {
+  for (const { id, summary, kind, review, match, description, update } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
         typeof review !== "boolean" || !/^[A-Za-z -]{5,95}$/.test(summary) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
@@ -61,6 +89,11 @@ async function publish() {
       ? "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
         " before sharing more details. The original report is private."
       : summary + ".";
+    if (update) {
+      const current = await correct(id, kind, update, summary, detail, reference, review);
+      await request(relay + "/link/" + id + "/" + current.number, SYNC, "PUT");
+      continue;
+    }
     let issue = posted.get(id);
     const target = posted.get(match);
     if (!issue && !review && eligible(target, kind)) {
@@ -114,7 +147,8 @@ async function route(created) {
     await routeByNode(test);
     console.log("Verified both project routes with the original synthetic issue.");
     const results = await request(relay + "/self-test", SYNC, "POST");
-    console.log("Isolated rewrite test, reviewed title and description:", !!results[4]?.description && !results[4].review);
+    console.log("Isolated rewrite fixture passed:", !!results[4]?.description && !results[4].review,
+      "Title accepted:", results[4]?.review === false);
   }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
   // Newly created issues may take time to appear in the filtered issues list.
