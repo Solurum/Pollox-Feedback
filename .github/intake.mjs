@@ -55,7 +55,8 @@ async function correct(id, kind, update, summary, detail, reference, review) {
   const before = passage(update.priorDetail || update.previous + ".");
   const after = passage(detail);
   const lines = current.body?.split("\n\n") ?? [];
-  const exact = text => primary ? lines[1] + "\n\n" + lines[2] === text : lines.includes(text);
+  const exact = text => primary ? current.body.startsWith(lines[0] + "\n\n" + text) :
+    ("\n\n" + current.body + "\n\n").includes("\n\n" + text + "\n\n");
   const single = ids.length === 1;
   const trusted = ids.filter(value => value === id).length === 1 && eligible(current, kind) &&
     !review && (update.replay ? single : update.related && (single || update.same)) &&
@@ -95,7 +96,9 @@ async function publish() {
         typeof review !== "boolean" || !plain(summary, 95) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
-    const safe = plain(description, 561) && description.endsWith(".");
+    const safe = typeof description === "string" && description.length >= 5 && description.length <= 5600 &&
+      /^[A-Za-z0-9][A-Za-z0-9 ,.'’()!?\n-]+$/.test(description) && !/[a-z0-9]\.[a-z]|\d{7}/i.test(description);
+    if (update?.replay && !safe) throw Error("Unsafe replay body");
     const detail = safe && !review ? description : review
       ? "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
         " before sharing more details. The original report is private."
