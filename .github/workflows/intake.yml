@@ -1,0 +1,26 @@
+name: Player feedback
+on:
+  schedule:
+    - cron: '3-59/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: intake
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Solurum/Pollox-Feedback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node .github/intake.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC: ${{ secrets.FEEDBACK_SYNC }}
+          PROJECT: ${{ secrets.FEEDBACK_PROJECT_TOKEN }}
