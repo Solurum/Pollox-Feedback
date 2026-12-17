@@ -96,10 +96,15 @@ async function publish() {
         typeof review !== "boolean" || !plain(summary, 95) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
-    const attachments = !review && Array.isArray(media) && media.length <= 6
+    const attachments = !review && Array.isArray(media) && media.length <= 7
       ? [...new Set(media)].filter(name => typeof name === "string" && /^(?:[1-5]\.png|clip)$/.test(name))
-        .map(name => "\n\n" + (name === "clip" ? "[Watch silent gameplay clip]" : "![Gameplay screenshot " + name[0] + "]")
-          + "(" + relay + "/shared/" + id + "/" + name + ")").join("") : "";
+        .map(name => {
+          const base = relay + "/shared/" + id + "/";
+          if (name !== "clip") return "\n\n![Gameplay screenshot " + name[0] + "](" + base + name + ")";
+          const preview = media.includes("clip.gif")
+            ? "\n\n[![Animated gameplay preview](" + base + "clip.gif)](" + base + "clip)" : "";
+          return preview + "\n\n[Watch silent gameplay clip](" + base + "clip)";
+        }).join("") : "";
     const safe = typeof description === "string" && description.length >= 5 && description.length <= 5600 &&
       /^[A-Za-z0-9][A-Za-z0-9 ,.'’()!?\n-]+$/.test(description) && !/[a-z0-9]\.[a-z]|\d{7}/i.test(description);
     if (update?.replay && !safe) throw Error("Unsafe replay body");
