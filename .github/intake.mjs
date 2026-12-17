@@ -29,10 +29,16 @@ async function* issues(query) {
 
 const references = body => [...(body ?? "").matchAll(/Pollox feedback reference `([a-f0-9]{32})`/g)].map(m => m[1]);
 const labeled = (issue, name) => issue.labels.some(label => label.name === name);
+// Plain prose only. No markdown, mentions, links, IDs or newlines.
+function plain(text, max) {
+  return typeof text === "string" && text.length >= 5 && text.length <= max &&
+    /^[A-Za-z][A-Za-z ,.'’()-]+$/.test(text) && !/[a-z]\.[a-z]/i.test(text);
+}
+
 function eligible(issue, kind) {
   return issue?.state === "open" && !issue.locked && labeled(issue, "source: in-game") &&
     labeled(issue, kind === "bug" ? "bug" : "enhancement") && !labeled(issue, "needs review") &&
-    !labeled(issue, "duplicate") && issue.body?.length < 60000 && /^[A-Za-z -]{5,95}$/.test(issue.title);
+    !labeled(issue, "duplicate") && issue.body?.length < 60000 && plain(issue.title, 95);
 }
 
 // Corrections never create issues, change counts or move a report to another issue.
@@ -52,9 +58,14 @@ async function correct(id, kind, update, summary, detail, reference, review) {
   const exact = text => primary ? lines[1] + "\n\n" + lines[2] === text : lines.includes(text);
   const single = ids.length === 1;
   const trusted = ids.filter(value => value === id).length === 1 && eligible(current, kind) &&
-    !review && update.related && (single || update.same) && (!primary || current.title === update.previous);
+    !review && (update.replay ? single : update.related && (single || update.same)) &&
+    (!primary || current.title === update.previous);
   if (exact(after) && (!primary || !single || current.title === summary)) return current;
   if (!trusted || !exact(before) || current.body.indexOf(before) !== current.body.lastIndexOf(before)) {
+    if (update.replay) {
+      console.warn("::warning::Skipped rewrite because the issue changed or is no longer eligible.");
+      return current;
+    }
     await request(url + "/labels", GH_TOKEN, "POST", { labels: ["needs review"] });
     return current;
   }
@@ -81,17 +92,19 @@ async function publish() {
   batch.sort((a, b) => Number(!!a.match) - Number(!!b.match));
   for (const { id, summary, kind, review, match, description, update } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
-        typeof review !== "boolean" || !/^[A-Za-z -]{5,95}$/.test(summary) ||
+        typeof review !== "boolean" || !plain(summary, 95) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
-    const safe = typeof description === "string" && /^[A-Za-z -]{5,180}\.([ ][A-Za-z -]{5,180}\.)?$/.test(description);
+    const safe = plain(description, 561) && description.endsWith(".");
     const detail = safe && !review ? description : review
       ? "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
         " before sharing more details. The original report is private."
       : summary + ".";
     if (update) {
       const current = await correct(id, kind, update, summary, detail, reference, review);
-      await request(relay + "/link/" + id + "/" + current.number, SYNC, "PUT");
+      const applied = current.title === summary && current.body.includes(detail + "\n\n" + reference);
+      await request(relay + "/link/" + id + "/" + current.number, SYNC, "PUT",
+        update.replay ? { applied } : undefined);
       continue;
     }
     let issue = posted.get(id);
