@@ -23,24 +23,55 @@ async function* issues(query) {
   }
 }
 
+const references = body => [...(body ?? "").matchAll(/Pollox feedback reference `([a-f0-9]{32})`/g)].map(m => m[1]);
+const labeled = (issue, name) => issue.labels.some(label => label.name === name);
+function eligible(issue, kind) {
+  return issue?.state === "open" && !issue.locked && labeled(issue, "source: in-game") &&
+    labeled(issue, kind === "bug" ? "bug" : "enhancement") && !labeled(issue, "needs review") &&
+    !labeled(issue, "duplicate") && issue.body?.length < 60000 && /^[A-Za-z -]{5,95}$/.test(issue.title);
+}
+
 async function publish() {
-  const batch = await request(relay + "/pending", SYNC);
-  if (!batch.length) return;
-  // Recover a successful create even if the previous job died before acknowledging.
-  const posted = new Map();
+  if (!await request(relay + "/ready", SYNC)) return;
+  // Recover both creates and edits even if the previous job died before acknowledging.
+  const posted = new Map(), candidates = [];
   for await (const issue of issues("state=all&creator=github-actions%5Bbot%5D")) {
-    if (issue.user.login === "github-actions[bot]") posted.set(issue.body, issue.number);
+    if (issue.user.login !== "github-actions[bot]") continue;
+    const ids = references(issue.body);
+    for (const id of ids) posted.set(id, issue);
+    const kind = labeled(issue, "bug") ? "bug" : "feature";
+    if (ids.length && eligible(issue, kind) && candidates.length < 200)
+      candidates.push({ id: ids[0], kind, summary: issue.title });
   }
-  for (const { id, summary, kind, review } of batch) {
+  const batch = await request(relay + "/pending", SYNC, "POST", candidates);
+  // A second report in the same batch can refer to the first before it has an issue number.
+  batch.sort((a, b) => Number(!!a.match) - Number(!!b.match));
+  for (const { id, summary, kind, review, match } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
         typeof review !== "boolean" || !/^[A-Za-z -]{5,95}$/.test(summary) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
-    const body = "Pollox feedback reference \x60" + id + "\x60";
-    const number = posted.get(body) ?? (await request(repo + "/issues", GH_TOKEN, "POST", {
-      title: summary, body, labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
+    const reference = "Pollox feedback reference \x60" + id + "\x60";
+    let issue = posted.get(id);
+    const target = posted.get(match);
+    if (!issue && !review && eligible(target, kind)) {
+      // Re-read after AI review so closures, triage notes and label changes are respected.
+      const url = repo + "/issues/" + target.number;
+      const current = await request(url, GH_TOKEN);
+      const ids = references(current.body);
+      if (current.user.login === "github-actions[bot]" && eligible(current, kind) &&
+          current.title === target.title && ids.includes(match)) {
+        const content = current.body.replace(/^\*\*Reports: \d+\*\*\s*/, "");
+        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + summary;
+        issue = ids.includes(id) ? current : await request(url, GH_TOKEN, "PATCH", { body });
+      }
+    }
+    if (!issue) issue = await request(repo + "/issues", GH_TOKEN, "POST", {
+      title: summary, body: "**Reports: 1**\n\n" + reference,
+      labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
         ...(review ? ["needs review"] : [])]
-    })).number;
-    await request(relay + "/link/" + id + "/" + number, SYNC, "PUT");
+    });
+    posted.set(id, issue);
+    await request(relay + "/link/" + id + "/" + issue.number, SYNC, "PUT");
   }
 }
 
