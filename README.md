@@ -6,6 +6,8 @@ Search first. If you see the same problem, add a reaction or describe what you t
 
 **This tracker is public.** Posting here shows your GitHub profile. Keep player names, contact details, account IDs, invite codes, saves, screenshots and logs out of public issues and comments.
 
-Reports submitted inside Pollox use a separate reference. Only the public summary and reference belong here. The reference does not grant access to diagnostic files.
+Pollox uses Cloudflare Workers AI (Meta Llama 3.3) to turn the in-game summary into a neutral issue title. The original, private notes and any optional attachments stay in private storage with a 90-day expiry. The AI sees only the summary and category. A generic title marked **needs review** means the team should check the original. The public reference does not grant access to files.
+
+Use **My feedback** in the game to track reports from your profile on this PC. Reports submitted directly on GitHub use your GitHub account and appear in your GitHub history.
 
 Open an issue and choose Subscribe to follow the conversation on GitHub.
