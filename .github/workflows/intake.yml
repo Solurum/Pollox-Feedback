@@ -1,7 +1,8 @@
 name: Player feedback
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # Avoid the busiest minute at the top of the hour.
+    - cron: '3-58/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
