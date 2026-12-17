@@ -35,9 +35,12 @@ function plain(text, max) {
     /^[A-Za-z][A-Za-z ,.'’()-]+$/.test(text) && !/[a-z]\.[a-z]/i.test(text);
 }
 
+const category = kind => kind === "bug" ? "bug" : "enhancement";
+
 function eligible(issue, kind) {
   return issue?.state === "open" && !issue.locked && labeled(issue, "source: in-game") &&
-    labeled(issue, kind === "bug" ? "bug" : "enhancement") && !labeled(issue, "needs review") &&
+    (kind ? labeled(issue, category(kind)) : labeled(issue, "bug") || labeled(issue, "enhancement")) &&
+    !labeled(issue, "needs review") &&
     !labeled(issue, "duplicate") && issue.body?.length < 60000 && plain(issue.title, 95);
 }
 
@@ -118,8 +121,12 @@ async function publish() {
     const ids = references(issue.body);
     for (const id of ids) posted.set(id, issue);
     const kind = labeled(issue, "bug") ? "bug" : "feature";
-    if (ids.length && eligible(issue, kind) && candidates.length < 200)
-      candidates.push({ id: ids[0], kind, summary: issue.title });
+    if (ids.length && eligible(issue, kind) && candidates.length < 200) {
+      // Only a short public first paragraph. Exclude references, media and comments.
+      const first = issue.body.split("\n\n", 2)[1]?.slice(0, 240);
+      const excerpt = first !== issue.title + "." && plain(first, 240) ? first : undefined;
+      candidates.push({ id: ids[0], kind, summary: issue.title, excerpt });
+    }
   }
   const batch = await request(relay + "/pending", SYNC, "POST", candidates);
   // A second report in the same batch can refer to the first before it has an issue number.
@@ -143,15 +150,17 @@ async function publish() {
     }
     let issue = posted.get(id);
     const target = posted.get(match);
-    if (!issue && !review && eligible(target, kind)) {
+    if (!issue && !review && eligible(target)) {
       // Re-read after AI review so closures, triage notes and label changes are respected.
       const url = repo + "/issues/" + target.number;
       const current = await request(url, GH_TOKEN);
       const ids = references(current.body);
-      if (current.user.login === "github-actions[bot]" && eligible(current, kind) &&
+      if (current.user.login === "github-actions[bot]" && eligible(current) &&
           current.title === target.title && ids.includes(match)) {
         const content = current.body.replace(/^\*\*Reports: \d+\*\*\s*/m, "");
-        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + detail + attachments;
+        const mixed = !labeled(current, category(kind)) || (labeled(current, "bug") && labeled(current, "enhancement"));
+        const heading = mixed ? (kind === "bug" ? "**Bug report**" : "**Feature request**") + "\n\n" : "";
+        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + heading + reference + " — " + detail + attachments;
         issue = ids.includes(id) ? current : await request(url, GH_TOKEN, "PATCH", { body });
       }
     }
@@ -163,6 +172,10 @@ async function publish() {
       });
       created.push(issue);
     }
+    // Append only the incoming label. Retry after a lost response without
+    // appending the contribution twice or replacing team-managed labels.
+    if (match && !review && eligible(issue) && !labeled(issue, category(kind)))
+      await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: [category(kind)] });
     posted.set(id, issue);
     await request(relay + "/link/" + id + "/" + issue.number, SYNC, "PUT");
   }
@@ -196,6 +209,7 @@ async function route(created) {
     const results = await request(relay + "/self-test", SYNC, "POST");
     console.log("Isolated rewrite fixture passed:", !!results[4]?.description && !results[4].review,
       "Title accepted:", results[4]?.review === false);
+    console.log("Isolated bug matched a feature request:", results[5]?.duplicate === true);
   }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
   // Newly created issues may take time to appear in the filtered issues list.
