@@ -41,6 +41,21 @@ function eligible(issue, kind) {
     !labeled(issue, "duplicate") && issue.body?.length < 60000 && plain(issue.title, 95);
 }
 
+function mediaMarkup(id, media) {
+  return Array.isArray(media) && media.length <= 7
+      ? [...new Set(media)].filter(name => typeof name === "string" && /^(?:[1-5]\.png|clip)$/.test(name))
+        .map(name => {
+          const base = relay + "/shared/" + id + "/";
+          if (name !== "clip") return "\n\n![Gameplay screenshot " + name[0] + "](" + base + name + ")";
+          const preview = media.includes("clip.gif")
+            ? "\n\n[![Animated gameplay preview](" + base + "clip.gif)](" + base + "clip)" : "";
+          return preview + "\n\n[Watch silent gameplay clip](" + base + "clip)";
+        }).join("") : "";
+}
+
+const placeholder = kind => "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
+  " before sharing more details. The original report is private.";
+
 // Corrections never create issues, change counts or move a report to another issue.
 // Only replace the exact generated passage belonging to this reference. A human edit,
 // ambiguous match or changed trigger on a shared issue requires manual review.
@@ -58,6 +73,24 @@ async function correct(id, kind, update, summary, detail, reference, review) {
   const exact = text => primary ? current.body.startsWith(lines[0] + "\n\n" + text) :
     ("\n\n" + current.body + "\n\n").includes("\n\n" + text + "\n\n");
   const single = ids.length === 1;
+  if (update.replay && update.held) {
+    // A held intake has a fixed body. Never clear a human review flag on a
+    // normal report, a duplicate, a changed issue, or a shared conversation.
+    const labels = ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement", "needs review"];
+    if (labeled(current, "routed")) labels.push("routed");
+    const untouched = issue => issue.user.login === "github-actions[bot]" && !issue.pull_request &&
+      issue.title === update.previous && issue.state === "open" && !issue.locked &&
+      issue.labels.length === labels.length && labels.every(name => labeled(issue, name)) &&
+      issue.body === "**Reports: 1**\n\n" + placeholder(kind) + "\n\n" + reference;
+    if (review || !untouched(current)) return current;
+    const media = await request(relay + "/restore/" + id + "/" + update.number, SYNC, "POST");
+    const latest = await request(url, GH_TOKEN);
+    if (!untouched(latest)) return latest;
+    return request(url, GH_TOKEN, "PATCH", {
+      title: summary, body: "**Reports: 1**\n\n" + after + mediaMarkup(id, media),
+      labels: labels.filter(name => name !== "needs review")
+    });
+  }
   const trusted = ids.filter(value => value === id).length === 1 && eligible(current, kind) &&
     !review && (update.replay ? single : update.related && (single || update.same)) &&
     (!primary || current.title === update.previous);
@@ -96,22 +129,11 @@ async function publish() {
         typeof review !== "boolean" || !plain(summary, 95) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
-    const attachments = !review && Array.isArray(media) && media.length <= 7
-      ? [...new Set(media)].filter(name => typeof name === "string" && /^(?:[1-5]\.png|clip)$/.test(name))
-        .map(name => {
-          const base = relay + "/shared/" + id + "/";
-          if (name !== "clip") return "\n\n![Gameplay screenshot " + name[0] + "](" + base + name + ")";
-          const preview = media.includes("clip.gif")
-            ? "\n\n[![Animated gameplay preview](" + base + "clip.gif)](" + base + "clip)" : "";
-          return preview + "\n\n[Watch silent gameplay clip](" + base + "clip)";
-        }).join("") : "";
+    const attachments = review ? "" : mediaMarkup(id, media);
     const safe = typeof description === "string" && description.length >= 5 && description.length <= 5600 &&
       /^[A-Za-z0-9][A-Za-z0-9 ,.'’()!?\n-]+$/.test(description) && !/[a-z0-9]\.[a-z]|\d{7}/i.test(description);
     if (update?.replay && !safe) throw Error("Unsafe replay body");
-    const detail = safe && !review ? description : review
-      ? "The team needs to review this " + (kind === "bug" ? "bug report" : "feature request") +
-        " before sharing more details. The original report is private."
-      : summary + ".";
+    const detail = safe && !review ? description : review ? placeholder(kind) : summary + ".";
     if (update) {
       const current = await correct(id, kind, update, summary, detail, reference, review);
       const applied = current.title === summary && current.body.includes(detail + "\n\n" + reference);
