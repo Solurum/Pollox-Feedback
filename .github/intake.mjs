@@ -2,6 +2,7 @@
 const { GH_TOKEN, PROJECT, SYNC } = process.env;
 const relay = "https://pollox-feedback.staelensjan.workers.dev/v1";
 const repo = "https://api.github.com/repos/Solurum/Pollox-Feedback";
+const projectItems = "https://api.github.com/orgs/Solurum/projectsV2/2/items";
 async function request(url, token, method = "GET", data) {
   const response = await fetch(url, {
     method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" ? 100000 : 20000),
@@ -9,6 +10,9 @@ async function request(url, token, method = "GET", data) {
       "x-github-api-version": "2026-03-10", "user-agent": "Pollox-feedback-sync" },
     body: JSON.stringify(data)
   });
+  // A retry after project insertion but before labelling returns this specific GitHub error.
+  if (url === projectItems && response.status === 422 &&
+      (await response.json()).message === "Content already exists in this project") return;
   if (!response.ok) throw new Error(method + " " + new URL(url).hostname + " returned " + response.status);
   if (response.headers.get("X-Feedback-Deferred") === "1")
     console.warn("::warning::Daily AI limit reached. Feedback is queued for the next UTC day.");
@@ -76,11 +80,17 @@ async function publish() {
 }
 
 async function route() {
+  if (process.env.VERIFY_PROJECT === "true") {
+    if (!PROJECT) throw Error("Missing FEEDBACK_PROJECT_TOKEN");
+    const test = await request(repo + "/issues/1", GH_TOKEN);
+    if (test.id !== 7079715698) throw Error("Unexpected test issue");
+    await request(projectItems, PROJECT, "POST", { type: "Issue", id: test.id });
+    console.log("Verified project routing with the original synthetic issue.");
+  }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
   for await (const issue of issues("state=open&labels=player-feedback")) {
     if (issue.labels.some(label => label.name === "routed")) continue;
-    await request("https://api.github.com/orgs/Solurum/projectsV2/2/items", PROJECT, "POST",
-      { type: "Issue", id: issue.id });
+    await request(projectItems, PROJECT, "POST", { type: "Issue", id: issue.id });
     await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: ["routed"] });
   }
 }
