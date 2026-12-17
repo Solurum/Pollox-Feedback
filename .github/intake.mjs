@@ -91,11 +91,15 @@ async function publish() {
   const batch = await request(relay + "/pending", SYNC, "POST", candidates);
   // A second report in the same batch can refer to the first before it has an issue number.
   batch.sort((a, b) => Number(!!a.match) - Number(!!b.match));
-  for (const { id, summary, kind, review, match, description, update } of batch) {
+  for (const { id, summary, kind, review, match, description, update, media } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
         typeof review !== "boolean" || !plain(summary, 95) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const reference = "Pollox feedback reference \x60" + id + "\x60";
+    const attachments = !review && Array.isArray(media) && media.length <= 6
+      ? [...new Set(media)].filter(name => typeof name === "string" && /^(?:[1-5]\.png|clip)$/.test(name))
+        .map(name => "\n\n" + (name === "clip" ? "[Watch silent gameplay clip]" : "![Gameplay screenshot " + name[0] + "]")
+          + "(" + relay + "/shared/" + id + "/" + name + ")").join("") : "";
     const safe = typeof description === "string" && description.length >= 5 && description.length <= 5600 &&
       /^[A-Za-z0-9][A-Za-z0-9 ,.'’()!?\n-]+$/.test(description) && !/[a-z0-9]\.[a-z]|\d{7}/i.test(description);
     if (update?.replay && !safe) throw Error("Unsafe replay body");
@@ -120,13 +124,13 @@ async function publish() {
       if (current.user.login === "github-actions[bot]" && eligible(current, kind) &&
           current.title === target.title && ids.includes(match)) {
         const content = current.body.replace(/^\*\*Reports: \d+\*\*\s*/m, "");
-        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + detail;
+        const body = "**Reports: " + (ids.length + 1) + "**\n\n" + content + "\n\n" + reference + " — " + detail + attachments;
         issue = ids.includes(id) ? current : await request(url, GH_TOKEN, "PATCH", { body });
       }
     }
     if (!issue) {
       issue = await request(repo + "/issues", GH_TOKEN, "POST", {
-        title: summary, body: "**Reports: 1**\n\n" + detail + "\n\n" + reference,
+        title: summary, body: "**Reports: 1**\n\n" + detail + "\n\n" + reference + attachments,
         labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
           ...(review ? ["needs review"] : [])]
       });
