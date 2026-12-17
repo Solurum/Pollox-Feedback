@@ -5,7 +5,7 @@ const repo = "https://api.github.com/repos/Solurum/Pollox-Feedback";
 const projectItems = "https://api.github.com/orgs/Solurum/projectsV2/2/items";
 async function request(url, token, method = "GET", data) {
   const response = await fetch(url, {
-    method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" ? 100000 : 20000),
+    method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" || url === relay + "/self-test" ? 100000 : 20000),
     headers: { authorization: "Bearer " + token, "content-type": "application/json",
       "x-github-api-version": "2026-03-10", "user-agent": "Pollox-feedback-sync" },
     body: JSON.stringify(data)
@@ -89,13 +89,32 @@ async function publish() {
   return created;
 }
 
+// The REST endpoint can fail to resolve a new issue by its numeric ID. Try the
+// GraphQL node ID with the same limited credential. Never print project data.
+async function routeByNode(issue) {
+  const graphql = "https://api.github.com/graphql";
+  const lookup = await request(graphql, PROJECT, "POST", {
+    query: 'query { organization(login:"Solurum") { projectV2(number:2) { id } } }'
+  });
+  const projectId = lookup.data?.organization?.projectV2?.id;
+  if (!projectId || !issue.node_id) throw Error("Project or issue unavailable");
+  const result = await request(graphql, PROJECT, "POST", {
+    query: "mutation($projectId:ID!, $contentId:ID!) { addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}) { item { id } } }",
+    variables: { projectId, contentId: issue.node_id }
+  });
+  if (!result.data?.addProjectV2ItemById?.item?.id) throw Error("Could not verify project insertion");
+}
+
 async function route(created) {
   if (process.env.VERIFY_PROJECT === "true") {
     if (!PROJECT) throw Error("Missing FEEDBACK_PROJECT_TOKEN");
     const test = await request(repo + "/issues/1", GH_TOKEN);
     if (test.id !== 7079715698) throw Error("Unexpected test issue");
     await request(projectItems, PROJECT, "POST", { type: "Issue", id: test.id });
-    console.log("Verified project routing with the original synthetic issue.");
+    await routeByNode(test);
+    console.log("Verified both project routes with the original synthetic issue.");
+    const results = await request(relay + "/self-test", SYNC, "POST");
+    console.log("Isolated rewrite test, reviewed title and description:", !!results[4]?.description && !results[4].review);
   }
   if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
   // Newly created issues may take time to appear in the filtered issues list.
@@ -106,7 +125,12 @@ async function route(created) {
       if (!fresh.has(issue.number) && !labeled(issue, "routed")) yield issue;
   }
   for await (const issue of unrouted()) {
-    await request(projectItems, PROJECT, "POST", { type: "Issue", id: issue.id });
+    try {
+      await request(projectItems, PROJECT, "POST", { type: "Issue", id: issue.id });
+    } catch (error) {
+      if (error.message !== "POST api.github.com returned 404") throw error;
+      await routeByNode(issue);
+    }
     await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: ["routed"] });
   }
 }
