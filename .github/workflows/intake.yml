@@ -4,6 +4,11 @@ on:
     # Avoid the busiest minute at the top of the hour.
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
+    inputs:
+      verify_project:
+        description: Check project access with the existing synthetic issue
+        type: boolean
+        default: false
 permissions:
   contents: read
   issues: write
@@ -25,3 +30,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYNC: ${{ secrets.FEEDBACK_SYNC }}
           PROJECT: ${{ secrets.FEEDBACK_PROJECT_TOKEN }}
+          VERIFY_PROJECT: ${{ inputs.verify_project }}
