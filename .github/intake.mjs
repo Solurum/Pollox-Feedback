@@ -29,12 +29,14 @@ async function publish() {
   for await (const issue of issues("state=all&creator=github-actions%5Bbot%5D")) {
     if (issue.user.login === "github-actions[bot]") posted.set(issue.body, issue.number);
   }
-  for (const { id, summary, kind } of batch) {
+  for (const { id, summary, kind, review } of batch) {
     if (!/^[a-f0-9]{32}$/.test(id) || typeof summary !== "string" ||
+        typeof review !== "boolean" || !/^[A-Za-z -]{5,95}$/.test(summary) ||
         !["bug", "feature"].includes(kind)) throw new Error("Invalid report");
     const body = "Pollox feedback reference \x60" + id + "\x60";
     const number = posted.get(body) ?? (await request(repo + "/issues", GH_TOKEN, "POST", {
-      title: summary, body, labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement"]
+      title: summary, body, labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
+        ...(review ? ["needs review"] : [])]
     })).number;
     await request(relay + "/link/" + id + "/" + number, SYNC, "PUT");
   }
