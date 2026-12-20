@@ -1,8 +1,7 @@
 // Scheduled on main only. No PR code, shell interpolation or diagnostic access.
-const { GH_TOKEN, PROJECT, SYNC } = process.env;
+const { GH_TOKEN, SYNC } = process.env;
 const relay = "https://pollox-feedback.staelensjan.workers.dev/v1";
 const repo = "https://api.github.com/repos/Solurum/Pollox-Feedback";
-const projectItems = "https://api.github.com/orgs/Solurum/projectsV2/2/items";
 async function request(url, token, method = "GET", data) {
   const response = await fetch(url, {
     method, redirect: "error", signal: AbortSignal.timeout(url === relay + "/pending" || url.startsWith(relay + "/self-test") ? 100000 : 20000),
@@ -10,9 +9,6 @@ async function request(url, token, method = "GET", data) {
       "x-github-api-version": "2026-03-10", "user-agent": "Pollox-feedback-sync" },
     body: JSON.stringify(data)
   });
-  // A retry after project insertion but before labelling returns this specific GitHub error.
-  if (url === projectItems && response.status === 422 &&
-      (await response.json()).message === "Content already exists in this project") return;
   if (!response.ok) throw new Error(method + " " + new URL(url).hostname + " returned " + response.status);
   if (response.headers.get("X-Feedback-Deferred") === "1")
     console.warn("::warning::Daily AI limit reached. Feedback is queued for the next UTC day.");
@@ -112,8 +108,7 @@ async function correct(id, kind, update, summary, detail, reference, review) {
 }
 
 async function publish() {
-  const created = [];
-  if (!await request(relay + "/ready", SYNC)) return created;
+  if (!await request(relay + "/ready", SYNC)) return;
   // Recover both creates and edits even if the previous job died before acknowledging.
   const posted = new Map(), candidates = [];
   for await (const issue of issues("state=all&creator=github-actions%5Bbot%5D")) {
@@ -170,7 +165,6 @@ async function publish() {
         labels: ["player-feedback", "source: in-game", kind === "bug" ? "bug" : "enhancement",
           ...(review ? ["needs review"] : [])]
       });
-      created.push(issue);
     }
     // Append only the incoming label. Retry after a lost response without
     // appending the contribution twice or replacing team-managed labels.
@@ -178,54 +172,6 @@ async function publish() {
       await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: [category(kind)] });
     posted.set(id, issue);
     await request(relay + "/link/" + id + "/" + issue.number, SYNC, "PUT");
-  }
-  return created;
-}
-
-// The REST endpoint can fail to resolve a new issue by its numeric ID. Try the
-// GraphQL node ID with the same limited credential. Never print project data.
-async function routeByNode(issue) {
-  const graphql = "https://api.github.com/graphql";
-  const lookup = await request(graphql, PROJECT, "POST", {
-    query: 'query { organization(login:"Solurum") { projectV2(number:2) { id } } }'
-  });
-  const projectId = lookup.data?.organization?.projectV2?.id;
-  if (!projectId || !issue.node_id) throw Error("Project or issue unavailable");
-  const result = await request(graphql, PROJECT, "POST", {
-    query: "mutation($projectId:ID!, $contentId:ID!) { addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}) { item { id } } }",
-    variables: { projectId, contentId: issue.node_id }
-  });
-  if (!result.data?.addProjectV2ItemById?.item?.id) throw Error("Could not verify project insertion");
-}
-
-async function route(created) {
-  if (process.env.VERIFY_PROJECT === "true") {
-    if (!PROJECT) throw Error("Missing FEEDBACK_PROJECT_TOKEN");
-    const test = await request(repo + "/issues/1", GH_TOKEN);
-    if (test.id !== 7079715698) throw Error("Unexpected test issue");
-    await request(projectItems, PROJECT, "POST", { type: "Issue", id: test.id });
-    await routeByNode(test);
-    console.log("Verified both project routes with the original synthetic issue.");
-    const results = await request(relay + "/self-test", SYNC, "POST");
-    console.log("Isolated rewrite fixture passed:", !!results[4]?.description && !results[4].review,
-      "Title accepted:", results[4]?.review === false);
-  }
-  if (!PROJECT) return console.warn("::warning::Project sync needs FEEDBACK_PROJECT_TOKEN");
-  // Newly created issues may take time to appear in the filtered issues list.
-  const fresh = new Set(created.map(issue => issue.number));
-  async function* unrouted() {
-    yield* created;
-    for await (const issue of issues("state=open&labels=player-feedback"))
-      if (!fresh.has(issue.number) && !labeled(issue, "routed")) yield issue;
-  }
-  for await (const issue of unrouted()) {
-    try {
-      await request(projectItems, PROJECT, "POST", { type: "Issue", id: issue.id });
-    } catch (error) {
-      if (error.message !== "POST api.github.com returned 404") throw error;
-      await routeByNode(issue);
-    }
-    await request(repo + "/issues/" + issue.number + "/labels", GH_TOKEN, "POST", { labels: ["routed"] });
   }
 }
 
@@ -236,4 +182,4 @@ if (process.env.VERIFY_MATCH === "true") {
     const stages = result.stages?.filter(s => /^[a-z-]{1,30}$/.test(s)).slice(0, 6);
     throw Error("Match check failed at " + (stages?.join(", ") || "review"));
   }
-} else await route(await publish());
+} else await publish();

@@ -1,8 +1,6 @@
 name: Player feedback
 run-name: ${{ inputs.cloudflare && 'Player feedback via Cloudflare' || github.event_name == 'schedule' && 'Player feedback via GitHub schedule' || 'Player feedback' }}
 on:
-  issues:
-    types: [closed, reopened]
   schedule:
     # Avoid the busiest minute at the top of the hour.
     - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
@@ -16,40 +14,24 @@ on:
         description: Test cross-category matching with synthetic text only, without publishing
         type: boolean
         default: false
-      verify_project:
-        description: Check project access with the existing synthetic issue
-        type: boolean
-        default: false
 permissions:
   contents: read
   issues: write
 concurrency:
-  group: ${{ github.event_name == 'issues' && format('feedback-card-{0}', github.event.issue.number) || 'intake' }}
+  group: intake
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: >-
-      github.ref == 'refs/heads/main' && github.repository == 'Solurum/Pollox-Feedback' &&
-      (github.event_name != 'issues' || contains(github.event.issue.labels.*.name, 'routed'))
+    if: github.ref == 'refs/heads/main' && github.repository == 'Solurum/Pollox-Feedback'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - if: github.event_name != 'issues'
-        run: node .github/intake.mjs
+      - run: node .github/intake.mjs
         env:
           GH_TOKEN: ${{ github.token }}
           SYNC: ${{ secrets.FEEDBACK_SYNC }}
-          PROJECT: ${{ secrets.FEEDBACK_PROJECT_TOKEN }}
           VERIFY_MATCH: ${{ inputs.verify_match }}
-          VERIFY_PROJECT: ${{ inputs.verify_project }}
-      - name: Reconcile feedback cards
-        if: ${{ !inputs.verify_match }}
-        run: node .github/board.mjs
-        env:
-          PROJECT: ${{ secrets.FEEDBACK_PROJECT_TOKEN }}
-          FEEDBACK_EVENT: ${{ github.event.action }}
-          FEEDBACK_ISSUE: ${{ github.event.issue.number }}
